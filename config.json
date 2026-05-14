@@ -1,0 +1,6 @@
+{
+  "provider": "openai",
+  "model": "deepseek-v4-pro",
+  "api_key": "sk-903fd2664d3a4f29aa30e5528a52b1c9",
+  "base_url": "https://api.deepseek.com"
+}
