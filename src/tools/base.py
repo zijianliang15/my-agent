@@ -15,6 +15,7 @@ class Tool(ABC):
     name: str = ""
     description: str = ""
     Input: type[BaseModel] | None = None
+    can_parallel: bool = False
 
     @abstractmethod
     async def execute(self, **kwargs: Any) -> str:

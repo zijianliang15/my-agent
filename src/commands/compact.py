@@ -30,6 +30,15 @@ class CompactCommand(Command):
         # Run full compression pipeline with force=True so Layer 3 always fires
         engine.messages = await cm.compress(engine.messages, force=True)
 
+        # Overwrite messages.json with the full compressed state so boundary
+        # compactMeta references the correct preserved range.
+        if engine.session_manager is not None and engine.session_id is not None:
+            engine.session_manager.overwrite_messages(engine.session_id, engine.messages)
+            engine._pending_disk_messages.clear()
+
+        # Persist immediately
+        engine._save_session()
+
         after_count = len(engine.messages)
         after_tokens = cm.estimate_tokens(engine.messages)
 

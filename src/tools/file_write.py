@@ -22,6 +22,7 @@ class FileWriteTool(Tool):
     name = "file_write"
     description = "Write content to a file. Creates parent directories if needed. Overwrites existing files."
     Input = FileWriteInput
+    can_parallel = False
 
     async def execute(self, *, path: str, content: str) -> str:
         try:

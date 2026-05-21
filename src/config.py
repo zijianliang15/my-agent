@@ -83,6 +83,8 @@ class Config:
                 self._data["max_context_window"] = int(os.environ["AGENT_MAX_CONTEXT_WINDOW"])
             except ValueError:
                 pass
+        if os.environ.get("FIRECRAWL_API_KEY"):
+            self._data["firecrawl_api_key"] = os.environ["FIRECRAWL_API_KEY"]
 
         # Fallback to provider-specific env vars for api_key
         if not self._data.get("api_key"):
@@ -136,6 +138,14 @@ class Config:
     @max_context_window.setter
     def max_context_window(self, value: int | None) -> None:
         self._data["max_context_window"] = value
+
+    @property
+    def firecrawl_api_key(self) -> str | None:
+        return self._data.get("firecrawl_api_key")
+
+    @firecrawl_api_key.setter
+    def firecrawl_api_key(self, value: str | None) -> None:
+        self._data["firecrawl_api_key"] = value
 
     def create_llm(self) -> LLMClient:
         """Factory method to create the appropriate LLM client."""

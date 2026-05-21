@@ -14,6 +14,7 @@ dependencies = [
     "uvicorn>=0.32.0",
     "websockets>=14.0",
     "prompt_toolkit>=3.0",
+    "firecrawl-py>=4.26.0",
 ]
 
 [project.optional-dependencies]
@@ -21,6 +22,10 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
 ]
+
+[project.scripts]
+my-agent = "src.main:main"
+my-agent-server = "src.api_server:main"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

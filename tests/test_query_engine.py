@@ -51,7 +51,8 @@ async def test_query_engine_simple_response() -> None:
     engine = QueryEngine(llm=llm, tools=tools, permissions=permissions, ui=ui)
 
     await engine.run("hi")
-    assert len(engine.messages) == 2  # user + assistant
+    # user + assistant
+    assert len(engine.messages) == 2
     assert engine.messages[0]["role"] == "user"
     assert engine.messages[1]["role"] == "assistant"
 

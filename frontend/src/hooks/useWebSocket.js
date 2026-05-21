@@ -14,6 +14,7 @@ export function useWebSocket () {
   const [sessions, setSessions] = useState([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [autoApprove, setAutoApprove] = useState(false)
+  const [statisticsEnabled, setStatisticsEnabled] = useState(false)
   const [currentSessionId, setCurrentSessionId] = useState(null)
 
   const connect = useCallback(() => {
@@ -136,6 +137,19 @@ export function useWebSocket () {
         break
       }
 
+      case 'assistant_done': {
+        setMessages((prev) => {
+          const last = prev[prev.length - 1]
+          if (last && last.role === 'assistant') {
+            const updated = [...prev]
+            updated[updated.length - 1] = { ...last, duration: data.duration }
+            return updated
+          }
+          return prev
+        })
+        break
+      }
+
       case 'done': {
         setMessages((prev) => {
           const last = prev[prev.length - 1]
@@ -199,6 +213,12 @@ export function useWebSocket () {
     wsRef.current?.send(JSON.stringify({ type: 'set_auto_approve', enabled: next }))
   }, [autoApprove])
 
+  const toggleStatistics = useCallback(() => {
+    const next = !statisticsEnabled
+    setStatisticsEnabled(next)
+    wsRef.current?.send(JSON.stringify({ type: 'toggle_statistics', enabled: next }))
+  }, [statisticsEnabled])
+
   const loadSession = useCallback((sessionId) => {
     wsRef.current?.send(JSON.stringify({ type: 'load_session', session_id: sessionId }))
     setMessages([])
@@ -216,8 +236,12 @@ export function useWebSocket () {
   }, [])
 
   const deleteSession = useCallback((sessionId) => {
+    if (sessionId === currentSessionId) {
+      setMessages([])
+      setCurrentSessionId(null)
+    }
     wsRef.current?.send(JSON.stringify({ type: 'delete_session', session_id: sessionId }))
-  }, [])
+  }, [currentSessionId])
 
   return {
     connected,
@@ -231,6 +255,7 @@ export function useWebSocket () {
     sendMessage,
     respondPermission,
     toggleAutoApprove,
+    toggleStatistics,
     loadSession,
     newSession,
     listSessions,

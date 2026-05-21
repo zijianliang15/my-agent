@@ -60,11 +60,9 @@ CRITICAL: When you decide a tool is needed, you MUST output the actual tool_call
 
 PLANNING RULES:
 When you receive a complex or multi-step task:
-1. Read task_plan.md (it is already shown in your context)
-2. Rewrite it with concrete, checkable steps using file_write or file_edit
-3. After completing each major step, update the plan to check it off
-4. Document any blockers in the plan immediately
-5. Offload large research results to notes.md instead of keeping them in chat
+1. Use the todo tool to create a plan with concrete, checkable steps
+2. After completing each major step, use todo(operation="update", ...) to mark it done
+3. Document any blockers using todo(operation="add", ...) immediately
 """
 
 

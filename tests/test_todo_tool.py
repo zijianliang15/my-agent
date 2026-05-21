@@ -1,9 +1,6 @@
-"""Tests for todo tool."""
+"""Tests for in-memory todo tool."""
 
 from __future__ import annotations
-
-import tempfile
-from pathlib import Path
 
 import pytest
 
@@ -11,78 +8,71 @@ from src.tools.todo import TodoTool
 
 
 @pytest.mark.asyncio
-async def test_todo_get_plan() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tool = TodoTool(base_dir=tmpdir)
-        result = await tool.execute(operation="get_plan")
-        assert "Task Plan" in result
+async def test_todo_list_empty() -> None:
+    tool = TodoTool()
+    result = await tool.execute(operation="list")
+    assert "empty" in result.lower() or "Current TODOs" in result
+
+
+@pytest.mark.asyncio
+async def test_todo_add_and_list() -> None:
+    tool = TodoTool()
+    result = await tool.execute(operation="add", content="First task")
+    assert "Added TODO #1" in result
+    assert "First task" in result
+
+    result = await tool.execute(operation="add", content="Second task")
+    assert "Added TODO #2" in result
+
+    result = await tool.execute(operation="list")
+    assert "First task" in result
+    assert "Second task" in result
+
+
+@pytest.mark.asyncio
+async def test_todo_update() -> None:
+    tool = TodoTool()
+    await tool.execute(operation="add", content="Task to update")
+    result = await tool.execute(operation="update", todo_id=1, status="completed")
+    assert "Updated TODO #1" in result
+    assert "[x]" in result
+
+
+@pytest.mark.asyncio
+async def test_todo_delete() -> None:
+    tool = TodoTool()
+    await tool.execute(operation="add", content="Task to delete")
+    result = await tool.execute(operation="delete", todo_id=1)
+    assert "Deleted TODO #1" in result
+
+    result = await tool.execute(operation="list")
+    assert "empty" in result.lower()
 
 
 @pytest.mark.asyncio
 async def test_todo_set_plan() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tool = TodoTool(base_dir=tmpdir)
-        result = await tool.execute(
-            operation="set_plan",
-            goal="Build a web app",
-            steps=["[ ] Setup project", "[ ] Write code"],
-            blockers=["Need API key"],
-            completed=["Research done"],
-        )
-        assert "updated" in result.lower() or "success" in result.lower()
-
-        plan = tool.read_plan()
-        assert "Build a web app" in plan
-        assert "Setup project" in plan
-        assert "Need API key" in plan
-        assert "Research done" in plan
+    tool = TodoTool()
+    result = await tool.execute(
+        operation="set_plan",
+        steps=["[ ] Step 1", "[x] Step 2", "[ ] Step 3"],
+    )
+    assert "Plan set with 3 todos" in result
+    assert "Step 1" in result
+    assert "Step 2" in result
+    assert "Step 3" in result
+    # Step 2 was [x] so it should be completed
+    assert "[x]" in result
 
 
 @pytest.mark.asyncio
-async def test_todo_update_step() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tool = TodoTool(base_dir=tmpdir)
-        await tool.execute(
-            operation="set_plan",
-            goal="Test goal",
-            steps=["[ ] Step 1", "[ ] Step 2"],
-        )
-        result = await tool.execute(
-            operation="update_step",
-            step_index=0,
-            step_status="completed",
-        )
-        assert "updated" in result.lower()
-
-        plan = tool.read_plan()
-        assert "[x] Step 1" in plan or "[x]" in plan
+async def test_todo_update_not_found() -> None:
+    tool = TodoTool()
+    result = await tool.execute(operation="update", todo_id=99, status="completed")
+    assert "not found" in result.lower()
 
 
 @pytest.mark.asyncio
-async def test_todo_add_and_remove_blocker() -> None:
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tool = TodoTool(base_dir=tmpdir)
-        await tool.execute(
-            operation="set_plan",
-            goal="Test",
-            steps=["[ ] Step 1"],
-        )
-
-        add_result = await tool.execute(
-            operation="add_blocker",
-            blocker="No internet",
-        )
-        assert "added" in add_result.lower()
-
-        plan = tool.read_plan()
-        assert "No internet" in plan
-
-        remove_result = await tool.execute(
-            operation="remove_blocker",
-            blocker="No internet",
-        )
-        assert "removed" in remove_result.lower()
-
-        plan = tool.read_plan()
-        # After removal, blocker should not be in plan (or plan shows None)
-        # Note: the remove logic checks exact match, so it should be gone
+async def test_todo_delete_not_found() -> None:
+    tool = TodoTool()
+    result = await tool.execute(operation="delete", todo_id=99)
+    assert "not found" in result.lower()

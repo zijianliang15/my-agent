@@ -84,6 +84,13 @@ async def test_force_compression() -> None:
     ]
     result = await cm.compress(messages, force=True)
     assert any("[Context Summary]" in (m.get("content") or "") for m in result)
+    # Boundary should carry _compact_meta with method=manual
+    boundary = next(
+        (m for m in result if (m.get("content") or "").startswith("[Context Boundary]")),
+        None,
+    )
+    assert boundary is not None
+    assert boundary.get("_compact_meta") == {"method": "manual"}
 
 
 def test_estimate_tokens() -> None:
@@ -115,3 +122,41 @@ def test_select_messages_to_compress() -> None:
     assert len(system) == 1
     assert len(preserved) >= 1  # at least the last message
     assert len(to_compress) + len(preserved) == 4  # all non-system messages
+
+
+@pytest.mark.asyncio
+async def test_compression_clears_old_messages() -> None:
+    llm = FakeLLM(summary="Test summary")
+    cm = ContextManager(llm=llm, max_context_window=100)
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "system prompt here"},
+    ]
+    for i in range(20):
+        messages.append({"role": "user", "content": f"message {i} " * 50})
+        messages.append({"role": "assistant", "content": f"reply {i} " * 50})
+
+    result = await cm.compress(messages)
+
+    # Boundary and summary are present
+    boundary_indices = [
+        i for i, m in enumerate(result) if (m.get("content") or "").startswith("[Context Boundary]")
+    ]
+    summary_indices = [
+        i for i, m in enumerate(result) if "[Context Summary]" in (m.get("content") or "")
+    ]
+    assert len(boundary_indices) == 1
+    assert len(summary_indices) == 1
+    # Boundary comes right before summary
+    assert boundary_indices[0] + 1 == summary_indices[0]
+
+    # Old messages are dropped – only system + boundary + summary + preserved remain
+    # Preserved is at most ~15% of context, so result should be much shorter
+    assert len(result) < len(messages)
+
+    # System messages include the original system prompt and the boundary marker
+    result_system = [m for m in result if m.get("role") == "system"]
+    assert len(result_system) == 2  # system prompt + boundary
+
+    # Boundary carries _compact_meta with method=auto by default
+    boundary_msg = result[boundary_indices[0]]
+    assert boundary_msg.get("_compact_meta") == {"method": "auto"}

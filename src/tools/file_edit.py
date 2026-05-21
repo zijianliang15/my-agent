@@ -23,6 +23,7 @@ class FileEditTool(Tool):
     name = "file_edit"
     description = "Replace a unique occurrence of old_string with new_string in a file."
     Input = FileEditInput
+    can_parallel = False
 
     async def execute(self, *, path: str, old_string: str, new_string: str) -> str:
         try:

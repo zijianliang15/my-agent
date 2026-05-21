@@ -11,6 +11,7 @@ export function MessageList ({ messages }) {
         <p>Type a message below to start working with your AI assistant.</p>
         <div className="shortcut-hints">
           <span><kbd>/compact</kbd> compress context</span>
+          <span><kbd>/debug-memory</kbd> dump messages</span>
           <span><kbd>/history</kbd> view history</span>
           <span><kbd>/resume</kbd> resume session</span>
         </div>
@@ -18,9 +19,12 @@ export function MessageList ({ messages }) {
     )
   }
 
+  // No workspace memory system messages to filter (task plan is now user role)
+  const visibleMessages = messages
+
   return (
     <div className="message-list">
-      {messages.map((msg, idx) => (
+      {visibleMessages.map((msg, idx) => (
         <MessageItem key={idx} msg={msg} />
       ))}
     </div>
@@ -49,7 +53,7 @@ function MessageItem ({ msg }) {
   if (msg.role === 'system') {
     return (
       <div className={`message system-message ${msg.isError ? 'error' : ''}`}>
-        <div className="system-bubble">{msg.content}</div>
+        <div className="system-bubble" style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
       </div>
     )
   }
@@ -62,11 +66,16 @@ function MessageItem ({ msg }) {
         <div className="message-bubble">
           {msg.content ? (
             <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
-          ) : (
+          ) : msg.streaming ? (
             <span className="thinking">Thinking...</span>
+          ) : (
+            <span className="thinking">No text response</span>
           )}
           {msg.streaming && <span className="cursor" />}
         </div>
+        {msg.duration !== undefined && (
+          <div className="duration-badge">{msg.duration}ms</div>
+        )}
         {msg.toolCalls && msg.toolCalls.length > 0 && (
           <div className="tool-calls-row">
             {msg.toolCalls.map((tc) => (

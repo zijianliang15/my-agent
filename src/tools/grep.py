@@ -26,6 +26,7 @@ class GrepTool(Tool):
     name = "grep"
     description = "Search for a pattern in files. Uses ripgrep if available, otherwise grep."
     Input = GrepInput
+    can_parallel = True
 
     async def execute(
         self,

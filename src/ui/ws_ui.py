@@ -60,6 +60,13 @@ class WebSocketUI:
     def print_info(self, message: str) -> None:
         self._put({"type": "info", "message": message})
 
+    def assistant_done(self, duration: int | None = None) -> None:
+        """Signal that a single assistant message is complete (one LLM call)."""
+        event: dict[str, Any] = {"type": "assistant_done"}
+        if duration is not None:
+            event["duration"] = duration
+        self._put(event)
+
     def done(self) -> None:
         """Signal that the current turn is complete."""
         self._put({"type": "done"})

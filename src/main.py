@@ -10,7 +10,7 @@ import click
 from prompt_toolkit import PromptSession
 from prompt_toolkit.history import FileHistory
 
-from .commands import CommandRegistry, CompactCommand, HistoryCommand, ResumeCommand
+from .commands import CommandRegistry, CompactCommand, ContextCommand, DebugMemoryCommand, HistoryCommand, ResumeCommand
 from .config import Config
 from .permissions import AbortCommand, PermissionManager, PermissionMode
 from .query_engine import QueryEngine
@@ -93,6 +93,8 @@ async def _run(engine: QueryEngine, ui: ConsoleUI, initial_prompt: str | None) -
     # ── Slash command registry ──────────────────────────────────────
     commands = CommandRegistry()
     commands.register(CompactCommand())
+    commands.register(ContextCommand())
+    commands.register(DebugMemoryCommand())
     commands.register(HistoryCommand())
     commands.register(ResumeCommand())
 

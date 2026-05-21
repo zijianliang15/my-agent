@@ -5,10 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
-from html.parser import HTMLParser
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -26,54 +23,6 @@ class WebExtractInput(BaseModel):
     max_length: int = Field(8000, description="Maximum content length before offloading/summarizing when using url.", ge=2000, le=50000)
 
 
-class _HTMLTextExtractor(HTMLParser):
-    """Extract readable text from HTML, skipping scripts/styles/headers/footers."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._text_parts: list[str] = []
-        self._skip_counter = 0
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in {
-            "script",
-            "style",
-            "nav",
-            "footer",
-            "header",
-            "aside",
-            "noscript",
-            "iframe",
-            "svg",
-            "canvas",
-        }:
-            self._skip_counter += 1
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in {
-            "script",
-            "style",
-            "nav",
-            "footer",
-            "header",
-            "aside",
-            "noscript",
-            "iframe",
-            "svg",
-            "canvas",
-        }:
-            self._skip_counter -= 1
-
-    def handle_data(self, data: str) -> None:
-        if self._skip_counter <= 0:
-            self._text_parts.append(data)
-
-    def get_text(self) -> str:
-        raw = " ".join(self._text_parts)
-        cleaned = re.sub(r"\s+", " ", raw).strip()
-        return cleaned
-
-
 class WebExtractTool(Tool):
     """Search the web or fetch and extract content from a specific page."""
 
@@ -85,6 +34,7 @@ class WebExtractTool(Tool):
         "If extracted content is very long, it will be summarized by an LLM and the original saved to a file."
     )
     Input = WebExtractInput
+    can_parallel = True
 
     async def execute(
         self,
@@ -107,23 +57,39 @@ class WebExtractTool(Tool):
 
         return "\n\n---\n\n".join(parts)
 
+    def _get_firecrawl_client(self) -> "Firecrawl":
+        from firecrawl import Firecrawl
+
+        config = Config()
+        api_key = config.firecrawl_api_key
+        if not api_key:
+            raise RuntimeError(
+                "Firecrawl API key is not configured. "
+                "Set FIRECRAWL_API_KEY environment variable or add 'firecrawl_api_key' to config.json."
+            )
+        return Firecrawl(api_key=api_key)
+
     async def _search(self, query: str, max_results: int) -> str:
         try:
-            from ddgs import DDGS
+            fc = self._get_firecrawl_client()
 
-            with DDGS() as ddgs:
-                results = ddgs.text(query, max_results=max_results)
+            def _sync_search():
+                return fc.search(query, limit=max_results)
 
-            if not results:
+            result = await asyncio.to_thread(_sync_search)
+
+            if not result or not result.web:
                 return f"No results found for '{query}'."
 
             structured: list[dict[str, str]] = []
-            for r in results:
-                structured.append({
-                    "title": r.get("title", "No title"),
-                    "url": r.get("href", ""),
-                    "description": r.get("body", ""),
-                })
+            for r in result.web:
+                data = r.model_dump() if hasattr(r, "model_dump") else r
+                if isinstance(data, dict):
+                    structured.append({
+                        "title": data.get("title") or "No title",
+                        "url": data.get("url") or "",
+                        "description": data.get("description") or "",
+                    })
 
             return json.dumps(
                 {"query": query, "results": structured},
@@ -135,21 +101,16 @@ class WebExtractTool(Tool):
 
     async def _extract(self, url: str, max_length: int) -> str:
         try:
-            html = await self._fetch_html(url)
-        except urllib.error.HTTPError as e:
-            return f"Error fetching URL: HTTP {e.code} {e.reason}"
-        except urllib.error.URLError as e:
-            return f"Error fetching URL: {e.reason}"
+            fc = self._get_firecrawl_client()
+
+            def _sync_scrape():
+                return fc.scrape(url, formats=["markdown"])
+
+            doc = await asyncio.to_thread(_sync_scrape)
         except Exception as e:
             return f"Error fetching URL: {e}"
 
-        extractor = _HTMLTextExtractor()
-        try:
-            extractor.feed(html)
-        except Exception:
-            pass
-        text = extractor.get_text()
-
+        text = doc.markdown if doc and hasattr(doc, "markdown") else None
         if not text:
             return "No readable text could be extracted from the page."
 
@@ -168,25 +129,6 @@ class WebExtractTool(Tool):
             f"--- LLM Summary ---\n{summary}\n\n"
             f"Use file_read(path='{file_path}') if you need the full original content."
         )
-
-    async def _fetch_html(self, url: str) -> str:
-        def _sync_fetch() -> str:
-            req = urllib.request.Request(
-                url,
-                headers={
-                    "User-Agent": (
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                    ),
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "en-US,en;q=0.5",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                charset = resp.headers.get_content_charset() or "utf-8"
-                return resp.read().decode(charset, errors="replace")
-
-        return await asyncio.to_thread(_sync_fetch)
 
     def _offload_to_file(self, url: str, content: str) -> str:
         archive_dir = Path(".agent_memory/archive")

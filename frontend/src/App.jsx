@@ -13,10 +13,12 @@ function App () {
     sessions,
     isStreaming,
     autoApprove,
+    statisticsEnabled,
     currentSessionId,
     sendMessage,
     respondPermission,
     toggleAutoApprove,
+    toggleStatistics,
     loadSession,
     newSession,
     listSessions,
@@ -48,6 +50,14 @@ function App () {
                 onChange={toggleAutoApprove}
               />
               Auto-approve
+            </label>
+            <label className="auto-approve-toggle">
+              <input
+                type="checkbox"
+                checked={statisticsEnabled}
+                onChange={toggleStatistics}
+              />
+              Statistics
             </label>
           </div>
         </header>

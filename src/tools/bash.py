@@ -23,6 +23,7 @@ class BashTool(Tool):
     name = "bash"
     description = "Execute a shell command in the current working directory."
     Input = BashInput
+    can_parallel = True
 
     async def execute(self, *, command: str, timeout: int = 60) -> str:
         try:

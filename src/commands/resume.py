@@ -67,8 +67,8 @@ class ResumeCommand(Command):
 
         target_session_id = sessions[idx]["session_id"]
         engine.load_session(target_session_id)
-        history_count = len(engine.history)
+        conv_count = len(engine.conversation)
         engine.ui.print(
             f"\n[bold green]✓ Resumed session[/bold green] {target_session_id} "
-            f"([dim]{history_count} history rounds[/dim])"
+            f"([dim]{conv_count} conversation rounds[/dim])"
         )

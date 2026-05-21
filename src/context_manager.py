@@ -90,7 +90,6 @@ class ContextManager:
         llm: LLMClient | None = None,
         max_context_window: int = 8000,
         archive_dir: str | Path | None = None,
-        notes_file: str | Path | None = None,
     ) -> None:
         self.llm = llm
         self.max_context_window = max_context_window
@@ -105,8 +104,6 @@ class ContextManager:
         self._archive_dir = Path(archive_dir)
         self._archive_dir.mkdir(parents=True, exist_ok=True)
         self._file_write = FileWriteTool()
-
-        self.notes_file = Path(notes_file) if notes_file else None
 
     # ------------------------------------------------------------------
     # Token estimation
@@ -278,9 +275,17 @@ class ContextManager:
         return system_msgs, to_compress, preserved
 
     async def _compress_by_summary(
-        self, messages: list[dict[str, Any]]
+        self, messages: list[dict[str, Any]], method: str = "auto"
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """Replace old messages with a summary, keeping recent messages intact.
+        """Append boundary and summary after old messages, keeping recent messages intact.
+
+        Instead of removing old messages, this inserts a boundary marker and a
+        semantic summary between the compressed slice and the preserved slice.
+        The full message history is retained in an append-only fashion.
+
+        Args:
+            messages: Current conversation messages.
+            method: Compression trigger method - "auto" or "manual".
 
         Returns (removed_original_messages, new_messages_list).
         """
@@ -290,46 +295,28 @@ class ContextManager:
             return [], messages  # nothing old enough to compress
 
         summary = await self._generate_summary(to_compress)
-        # Persist summary to notes so knowledge survives compression
-        await self._append_summary_to_notes(summary)
         # Record total rounds at the moment of compression for interval check
         self.last_compress_round = sum(
             1 for m in messages if m.get("role") == "user"
         )
 
-        new_messages = system_msgs + [
-            {
-                "role": "user",
-                "content": f"[Context Summary]\n{summary}",
-            },
-            *preserved,
-        ]
+        boundary_msg = {
+            "role": "system",
+            "content": "[Context Boundary]",
+            "_compact_meta": {"method": method},
+        }
+        summary_msg = {
+            "role": "user",
+            "content": f"[Context Summary]\n{summary}",
+        }
+
+        # Memory view: drop old messages, keep boundary + summary + preserved
+        new_messages = system_msgs + [boundary_msg, summary_msg] + preserved
         return to_compress, new_messages
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
-
-    async def _append_summary_to_notes(self, summary: str) -> None:
-        """Append a conversation summary to the persistent notes file."""
-        if not self.notes_file:
-            return
-
-        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-        entry = (
-            f"\n## Conversation summary ({timestamp})\n"
-            f"{summary}\n"
-        )
-
-        current = ""
-        if self.notes_file.exists():
-            current = self.notes_file.read_text(encoding="utf-8")
-        else:
-            current = "# Notes\n\n"
-
-        await self._file_write.execute(
-            path=str(self.notes_file), content=current + entry
-        )
 
     async def compress(
         self, messages: list[dict[str, Any]], force: bool = False, actual_total_tokens: int | None = None
@@ -349,7 +336,8 @@ class ContextManager:
         if not force and not self._should_compress(messages, actual_total_tokens):
             return messages
 
-        removed, messages = await self._compress_by_summary(messages)
+        method = "manual" if force else "auto"
+        removed, messages = await self._compress_by_summary(messages, method=method)
         if removed:
             path = await self._archive_messages(removed)
             # Embed the archive reference directly into the summary message

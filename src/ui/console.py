@@ -61,3 +61,7 @@ class ConsoleUI:
 
     def print_info(self, message: str) -> None:
         self.console.print(f"[dim]{message}[/dim]")
+
+    def assistant_done(self, duration: int | None = None) -> None:
+        """No-op for terminal UI (duration is not displayed)."""
+        pass

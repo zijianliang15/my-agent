@@ -17,7 +17,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from .commands import (
     CommandRegistry,
     CompactCommand,
+    ContextCommand,
+    DebugMemoryCommand,
+    ExportCommand,
     HistoryCommand,
+    ImportCommand,
     ResumeCommand,
 )
 from .config import Config
@@ -30,6 +34,7 @@ from .tools import (
     FileReadTool,
     FileWriteTool,
     GrepTool,
+    TodoTool,
     ToolRegistry,
     WebExtractTool,
 )
@@ -37,12 +42,26 @@ from .ui import ConsoleUI, WebSocketPermissionManager, WebSocketUI
 
 
 # ------------------------------------------------------------------
-# Lifespan: ensure memory dirs exist
+# Active connection tracking for graceful shutdown
+# ------------------------------------------------------------------
+_active_connections: set[Any] = set()
+
+
+# ------------------------------------------------------------------
+# Lifespan: ensure memory dirs exist + graceful shutdown
 # ------------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Path(".agent_memory").mkdir(parents=True, exist_ok=True)
     yield
+    # Graceful shutdown: close all active WebSocket connections
+    for state in list(_active_connections):
+        await state.stop()
+        try:
+            await state.ws.close()
+        except Exception:
+            pass
+    _active_connections.clear()
 
 
 app = FastAPI(title="MyAgent API", lifespan=lifespan)
@@ -103,6 +122,57 @@ def _convert_message_for_frontend(msg: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _convert_conversation_for_frontend(
+    conversation: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Convert the conversation log to frontend message format.
+
+    Unlike _convert_message_for_frontend (which works on raw engine messages
+    and includes system/boundary/summary/tool noise), this uses the
+    human-readable conversation log so the frontend sees a clean chat history.
+    """
+    messages: list[dict[str, Any]] = []
+    for entry in conversation:
+        user_text = entry.get("user", "")
+        if user_text:
+            messages.append({"role": "user", "content": user_text})
+
+        output = entry.get("output", "")
+        reasoning = entry.get("reasoning", "")
+        tools = entry.get("tools", [])
+
+        parts: list[str] = []
+        if reasoning and reasoning.strip():
+            parts.append(f"**Reasoning:**\n{reasoning}")
+        if output and output.strip():
+            parts.append(output)
+
+        content = "\n\n".join(parts)
+
+        # Convert tool names to lightweight toolCall badges for display.
+        tool_calls = [
+            {"id": f"hist-{len(messages)}-{i}", "name": name, "arguments": ""}
+            for i, name in enumerate(tools or [])
+        ]
+
+        # Avoid empty content which makes the frontend show "Thinking..."
+        if not content:
+            if tool_calls:
+                content = f"*(No text response – used {len(tool_calls)} tool{'s' if len(tool_calls) > 1 else ''})*"
+            else:
+                content = "*(No text response)*"
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": content,
+                "streaming": False,
+                "toolCalls": tool_calls,
+            }
+        )
+    return messages
+
+
 # ------------------------------------------------------------------
 # Connection state
 # ------------------------------------------------------------------
@@ -121,10 +191,12 @@ class ConnectionState:
         self.tools.register(FileWriteTool())
         self.tools.register(FileEditTool())
         self.tools.register(GrepTool())
+        self.tools.register(TodoTool())
         self.tools.register(WebExtractTool())
         self.session_manager = SessionManager()
         self.session_id: str | None = None
         self._has_chat_turn = False
+        self.statistics_enabled = False
         self.engine = self._create_engine()
         self._consumer_task: asyncio.Task | None = None
         self._runner_task: asyncio.Task | None = None
@@ -174,10 +246,11 @@ class ConnectionState:
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     state = ConnectionState(ws)
+    _active_connections.add(state)
     await state.start_consumer()
-    await ws.send_json({"type": "status", "message": "Ready. Waiting for first message to start session."})
 
     try:
+        await ws.send_json({"type": "status", "message": "Ready. Waiting for first message to start session."})
         while True:
             raw = await ws.receive_text()
             try:
@@ -223,6 +296,16 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     }
                 )
 
+            elif msg_type == "toggle_statistics":
+                state.statistics_enabled = msg.get("enabled", False)
+                state.engine.statistics_enabled = state.statistics_enabled
+                await ws.send_json(
+                    {
+                        "type": "status",
+                        "message": f"Statistics {'enabled' if state.statistics_enabled else 'disabled'}",
+                    }
+                )
+
             elif msg_type == "list_sessions":
                 sessions = state.session_manager.list_sessions()
                 await ws.send_json({"type": "sessions", "sessions": sessions})
@@ -244,11 +327,12 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                         state.session_id = sid
                         state._has_chat_turn = True
 
-                        # Send historical messages to frontend
-                        frontend_messages = [
-                            m for m in (_convert_message_for_frontend(m) for m in state.engine.messages)
-                            if m is not None
-                        ]
+                        # Send conversation history (not raw engine messages) to frontend.
+                        # Raw messages contain system/boundary/summary/tool noise;
+                        # conversation.json holds the clean human-readable log.
+                        frontend_messages = _convert_conversation_for_frontend(
+                            state.engine.conversation
+                        )
                         await ws.send_json(
                             {
                                 "type": "session_loaded",
@@ -296,6 +380,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     except WebSocketDisconnect:
         pass
     finally:
+        _active_connections.discard(state)
         await state.stop()
 
 
@@ -303,12 +388,13 @@ async def websocket_endpoint(ws: WebSocket) -> None:
 # Turn handler (runs in background so WS can still receive commands)
 # ------------------------------------------------------------------
 async def _generate_title(llm, user_input: str, assistant_reply: str) -> str:
-    """Generate a short title (<=20 chars) from the first turn."""
+    """Generate a short title (<=10 chars) from the first turn."""
     prompt = [
         {
             "role": "system",
             "content": (
-                "Summarize the topic of this conversation in no more than 20 characters. "
+                "Identify the user's core intent and summarize it as a concise title. "
+                "The title must be no more than 10 characters. "
                 "Output only the raw title text without quotes, brackets, or punctuation."
             ),
         },
@@ -321,18 +407,25 @@ async def _generate_title(llm, user_input: str, assistant_reply: str) -> str:
                 title += chunk.content
     except Exception:
         pass
-    title = title.strip().replace('"', "").replace("'", "").replace("\n", " ")[:20]
-    return title or user_input[:20]
+    title = title.strip().replace('"', "").replace("'", "").replace("\n", " ")[:10]
+    return title or user_input[:10]
 
 
 async def _handle_turn(state: ConnectionState, text: str) -> None:
     ws = state.ws
     commands = CommandRegistry()
     commands.register(CompactCommand())
+    commands.register(ContextCommand())
+    commands.register(DebugMemoryCommand())
+    commands.register(ExportCommand())
     commands.register(HistoryCommand())
+    commands.register(ImportCommand())
     commands.register(ResumeCommand())
 
     try:
+        # Sync statistics toggle before every turn
+        state.engine.statistics_enabled = state.statistics_enabled
+
         # Slash command dispatch
         if text.startswith("/"):
             cmd_name, args = CommandRegistry.parse(text)
@@ -351,6 +444,21 @@ async def _handle_turn(state: ConnectionState, text: str) -> None:
 
             try:
                 await command.execute(state.engine, args)
+                # After /import, notify the frontend to reload conversation history
+                # so the imported session appears just like a resumed one.
+                if cmd_name == "import" and state.engine.session_id is not None:
+                    state.session_id = state.engine.session_id
+                    state._has_chat_turn = True
+                    frontend_messages = _convert_conversation_for_frontend(
+                        state.engine.conversation
+                    )
+                    await ws.send_json(
+                        {
+                            "type": "session_loaded",
+                            "session_id": state.session_id,
+                            "messages": frontend_messages,
+                        }
+                    )
             except Exception as e:
                 state.ui.print(f"Error executing /{cmd_name}: {e}")
             state.ui.done()
@@ -373,9 +481,9 @@ async def _handle_turn(state: ConnectionState, text: str) -> None:
                 title = await _generate_title(state.llm, text, assistant_reply)
                 state.session_manager.save_session(
                     state.session_id,
-                    state.engine.messages,
-                    history=state.engine.history,
+                    conversation=state.engine.conversation,
                     extra_metadata={"description": title},
+                    message_count=len(state.engine.messages),
                 )
                 await ws.send_json(
                     {"type": "status", "message": f"Session title: {title}"}
@@ -403,10 +511,29 @@ async def health() -> dict[str, str]:
 # ------------------------------------------------------------------
 def main() -> None:
     import uvicorn
+    import os
+    import sys
 
     port = int(os.environ.get("AGENT_PORT", "8765"))
     host = os.environ.get("AGENT_HOST", "127.0.0.1")
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    reload = os.environ.get("AGENT_RELOAD", "").lower() in ("1", "true", "yes")
+
+    if reload:
+        # Ensure project root is in sys.path so uvicorn reload supervisor
+        # can import src.api_server:app
+        project_root = Path(__file__).resolve().parent.parent
+        if str(project_root) not in sys.path:
+            sys.path.insert(0, str(project_root))
+        uvicorn.run(
+            "src.api_server:app",
+            host=host,
+            port=port,
+            log_level="warning",
+            reload=True,
+            reload_dirs=[str(project_root / "src")],
+        )
+    else:
+        uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

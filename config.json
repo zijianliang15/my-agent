@@ -2,5 +2,6 @@
   "provider": "openai",
   "model": "deepseek-v4-pro",
   "api_key": "sk-903fd2664d3a4f29aa30e5528a52b1c9",
-  "base_url": "https://api.deepseek.com"
+  "base_url": "https://api.deepseek.com",
+  "firecrawl_api_key": "fc-52fd32aca0864db0a9121a5c3fd35e18"
 }

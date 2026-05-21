@@ -2,7 +2,10 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 
 const SLASH_COMMANDS = [
   { name: 'compact', description: 'Trigger context compression manually (Layer 1–3)' },
+  { name: 'debug-memory', description: 'Dump the full messages array for debugging' },
+  { name: 'export', description: 'Export current session messages to a file (--path optional)' },
   { name: 'history', description: 'Show recent conversation history (last 50 rounds)' },
+  { name: 'import', description: 'Import messages from a file (--path required)' },
   { name: 'resume', description: 'List recent sessions and resume one' },
   { name: 'help', description: 'Show available slash commands' },
 ]
@@ -27,6 +30,11 @@ export function InputBox ({ onSend, disabled, sessions, onLoadSession, onListSes
   const textareaRef = useRef(null)
   const popupRef = useRef(null)
   const resumePopupRef = useRef(null)
+
+  // Input history for up/down arrow navigation (not persisted)
+  const [inputHistory, setInputHistory] = useState([])
+  const [historyIndex, setHistoryIndex] = useState(-1)
+  const [draftText, setDraftText] = useState('')
 
   const query = text.startsWith('/') && !text.includes(' ') ? text.slice(1) : ''
   const filteredCommands = query === ''
@@ -87,6 +95,39 @@ export function InputBox ({ onSend, disabled, sessions, onLoadSession, onListSes
   }, [])
 
   const handleKeyDown = (e) => {
+    // Up/Down arrow for input history when not in any popup
+    if (!showPopup && !showResumePopup && inputHistory.length > 0) {
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        if (historyIndex === -1) {
+          setDraftText(text)
+          const newIndex = inputHistory.length - 1
+          setHistoryIndex(newIndex)
+          setText(inputHistory[newIndex])
+        } else if (historyIndex > 0) {
+          const newIndex = historyIndex - 1
+          setHistoryIndex(newIndex)
+          setText(inputHistory[newIndex])
+        }
+        return
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        if (historyIndex === -1) {
+          return
+        }
+        if (historyIndex < inputHistory.length - 1) {
+          const newIndex = historyIndex + 1
+          setHistoryIndex(newIndex)
+          setText(inputHistory[newIndex])
+        } else {
+          setHistoryIndex(-1)
+          setText(draftText)
+        }
+        return
+      }
+    }
+
     if (showResumePopup && displaySessions.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
@@ -163,6 +204,15 @@ export function InputBox ({ onSend, disabled, sessions, onLoadSession, onListSes
     const trimmed = text.trim()
     if (!trimmed || disabled) return
     onSend(trimmed)
+    // Save to input history (avoid duplicates at the end)
+    setInputHistory(prev => {
+      if (prev.length > 0 && prev[prev.length - 1] === trimmed) {
+        return prev
+      }
+      return [...prev, trimmed]
+    })
+    setHistoryIndex(-1)
+    setDraftText('')
     setText('')
     setShowPopup(false)
     setShowResumePopup(false)

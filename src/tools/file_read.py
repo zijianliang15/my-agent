@@ -23,6 +23,7 @@ class FileReadTool(Tool):
     name = "file_read"
     description = "Read a file from disk. For text files, returns contents. For images, returns base64 (if supported by LLM)."
     Input = FileReadInput
+    can_parallel = True
 
     async def execute(self, *, path: str, offset: int = 1, limit: int = 100) -> str:
         try:
